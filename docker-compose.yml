@@ -1,0 +1,69 @@
+name: ai-message-router
+
+services:
+  api:
+    build: ./api
+    environment:
+      LLM_MODEL: ${LLM_MODEL:-ministral-3:3b}
+      OLLAMA_BASE_URL: http://ollama:11434/v1
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
+    ports:
+      - "${API_PORT:-8000}:8000"
+    depends_on:
+      ollama-init:
+        condition: service_completed_successfully
+      mailpit:
+        condition: service_healthy
+    restart: unless-stopped
+
+  mailpit:
+    image: axllent/mailpit:v1.35.1
+    ports:
+      - "${MAIL_UI_PORT:-8025}:8025"
+    restart: unless-stopped
+
+  # Obraz tylko na CPU (~50 MB). Wariant GPU: docker-compose.gpu.yml
+  ollama:
+    image: alpine/ollama:0.40.22
+    environment:
+      OLLAMA_KEEP_ALIVE: "-1"        # model zostaje w pamięci
+      OLLAMA_CONTEXT_LENGTH: "4096"
+    volumes:
+      - ollama-models:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  # Zadanie jednorazowe: pobiera model i ładuje go do pamięci. API startuje dopiero po nim.
+  ollama-init:
+    image: alpine/ollama:0.40.22
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+      LLM_MODEL: ${LLM_MODEL:-ministral-3:3b}
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        for attempt in 1 2 3 4 5; do   # po zerwaniu sieci pobieranie wznawia się od miejsca przerwania
+          ollama pull "$$LLM_MODEL" && break
+          echo "Pobieranie przerwane (próba $$attempt z 5)"
+          sleep 5
+        done
+        ollama run "$$LLM_MODEL" "ok" > /dev/null
+    depends_on:
+      ollama:
+        condition: service_healthy
+
+  # Dzięki tej zależności `docker compose up -d` kończy się dopiero, gdy API odpowiada.
+  ready:
+    image: alpine/ollama:0.40.22
+    entrypoint: ["echo", "Gotowe. Swagger: /api/v1/docs na porcie API, maile: panel Mailpit."]
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  ollama-models:

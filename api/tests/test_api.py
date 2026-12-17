@@ -1,11 +1,15 @@
 """Testy bez LLM: model i SMTP są podstawione, więc sprawdzamy logikę aplikacji."""
 
+import asyncio
+import logging
+
 import pytest
 from fastapi.testclient import TestClient
 from pydantic_ai.exceptions import ModelConnectionError
 from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
 from pydantic_ai.models.function import FunctionModel
 
+from app import agent as agent_module
 from app import mailer
 from app.agent import agent
 from app.main import app
@@ -82,6 +86,19 @@ def test_llm_down_returns_503(outbox):
     assert outbox == []
 
 
+@pytest.mark.parametrize(("hangs_after_sending", "status", "mails"), [(False, 503, 0), (True, 200, 1)])
+def test_hanging_llm_is_cut_off(outbox, monkeypatch, hangs_after_sending, status, mails):
+    async def model(messages, info):
+        if hangs_after_sending and not outbox:
+            return ModelResponse(parts=[call()])
+        await asyncio.sleep(30)
+
+    monkeypatch.setattr(agent_module, "TIMEOUT_SECONDS", 0.5)
+    with agent.override(model=FunctionModel(model)):
+        assert client.post("/api/v1/messages", json=BODY).status_code == status
+    assert len(outbox) == mails
+
+
 def test_llm_error_after_sending_keeps_result(outbox):
     assert post(call(), ModelConnectionError("test", "timeout")).json()["routed_by"] == "agent"
     assert len(outbox) == 1
@@ -112,6 +129,19 @@ def test_smtp_down_returns_502(monkeypatch):
 )
 def test_invalid_input_returns_422(body):
     assert client.post("/api/v1/messages", json=body).status_code == 422
+
+
+def test_broken_unicode_returns_422():
+    raw = '{"email": "jan@example.com", "message": "ala \\ud800 kot"}'
+    assert client.post("/api/v1/messages", content=raw).status_code == 422
+
+
+def test_logs_do_not_contain_message_or_sender(outbox, caplog):
+    caplog.set_level(logging.DEBUG, logger="uvicorn.error")
+    post(call())
+    assert "help-desk@example.com" in caplog.text
+    assert BODY["email"] not in caplog.text
+    assert "Awaria" not in caplog.text
 
 
 def test_docs_are_available():

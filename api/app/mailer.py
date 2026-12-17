@@ -3,7 +3,7 @@
 import os
 import smtplib
 from email.message import EmailMessage
-from email.utils import localtime
+from email.utils import localtime, make_msgid
 
 SMTP_HOST = os.getenv("SMTP_HOST", "localhost")
 SMTP_PORT = int(os.getenv("SMTP_PORT", "1025"))
@@ -21,6 +21,7 @@ def send(to: str, reply_to: str, subject: str, reason: str, message: str) -> Non
     mail["Reply-To"] = reply_to
     mail["Subject"] = subject
     mail["Date"] = localtime()
+    mail["Message-ID"] = make_msgid(domain=MAIL_FROM.rpartition("@")[2])
     mail.set_content(f"{message}\n\n---\nNadawca: {reply_to}\nUzasadnienie wyboru działu (AI): {reason}\n")
     try:
         with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=10) as smtp:

@@ -2,15 +2,16 @@
 
 from typing import Literal, get_args
 
-# Literal, a nie Enum: Enum trafia do schematu narzędzia jako `$ref`, a Literal jako zwykła lista adresów,
-# z której mały model w próbach wybierał pewniej.
+# Dozwolone działy jako typ. Pydantic-ai buduje z niego opis narzędzia dla modelu i odrzuca każdą wartość
+# spoza tej listy. Literal, a nie Enum: Enum trafia do schematu jako `$ref`,
+# a Literal jako zwykła lista adresów, z której mały model w próbach wybierał pewniej.
 Department = Literal[
     "human-resources@example.com",
     "help-desk@example.com",
     "it@example.com",
     "kadry@example.com",
     "other@example.com",
-] #Dozwolone działy jako typ. Pydantic-ai buduje z niego opis narzędzia dla modelu i odrzuca każdą wartość spoza tej listy
+]
 FALLBACK: Department = "other@example.com"
 
 # Z tych opisów powstaje instrukcja dla modelu.

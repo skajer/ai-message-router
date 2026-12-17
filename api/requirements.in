@@ -1,0 +1,4 @@
+fastapi==0.168.1
+uvicorn==0.57.0
+email-validator==2.4.0
+pydantic-ai-slim[openai]==2.81.0

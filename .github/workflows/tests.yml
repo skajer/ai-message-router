@@ -1,0 +1,13 @@
+name: Testy
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose config --quiet
+      - run: docker run --rm $(docker build -q --target test ./api)
+      - run: docker build ./api

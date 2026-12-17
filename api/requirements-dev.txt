@@ -1,0 +1,4 @@
+# Tylko do testów, nie trafia do obrazu produkcyjnego
+-r requirements.txt
+httpx==0.29.0
+pytest==9.2.0

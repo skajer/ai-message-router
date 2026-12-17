@@ -9,7 +9,7 @@ services:
       SMTP_HOST: mailpit
       SMTP_PORT: "1025"
     ports:
-      - "${API_PORT:-8000}:8000"
+      - "${BIND_ADDRESS:-127.0.0.1}:${API_PORT:-8000}:8000"
     depends_on:
       ollama-init:
         condition: service_completed_successfully
@@ -20,7 +20,7 @@ services:
   mailpit:
     image: axllent/mailpit:v1.35.1
     ports:
-      - "${MAIL_UI_PORT:-8025}:8025"
+      - "${BIND_ADDRESS:-127.0.0.1}:${MAIL_UI_PORT:-8025}:8025"
     restart: unless-stopped
 
   # Obraz tylko na CPU (~50 MB). Wariant GPU: docker-compose.gpu.yml
@@ -48,6 +48,7 @@ services:
     command:
       - |
         for attempt in 1 2 3 4 5; do   # po zerwaniu sieci pobieranie wznawia się od miejsca przerwania
+          ollama show "$$LLM_MODEL" > /dev/null 2>&1 && break   # już pobrany, internet niepotrzebny
           ollama pull "$$LLM_MODEL" && break
           echo "Pobieranie przerwane (próba $$attempt z 5)"
           sleep 5

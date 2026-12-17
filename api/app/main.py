@@ -3,7 +3,9 @@
 import asyncio
 import logging
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from pydantic_ai.exceptions import AgentRunError, ModelConnectionError, ModelHTTPError
 
 from app.agent import Ticket, route
@@ -11,7 +13,10 @@ from app.departments import FALLBACK
 from app.mailer import MailDeliveryError
 from app.schemas import ErrorOut, MessageIn, MessageOut
 
-log = logging.getLogger("uvicorn.error")
+log = logging.getLogger("uvicorn.error")  # logger serwera, dzięki temu logi mają jeden format
+
+# Model nie działa albo nie zdążył odpowiedzieć. To awaria (503), a nie nierozpoznana wiadomość.
+MODEL_UNAVAILABLE = (ModelConnectionError, ModelHTTPError, TimeoutError)
 
 app = FastAPI(
     title="AI Message Router",
@@ -21,6 +26,12 @@ app = FastAPI(
     redoc_url=None,
     openapi_url="/api/v1/openapi.json",
 )
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_request(_: Request, exc: RequestValidationError) -> JSONResponse:
+    """Domyślna odpowiedź 422 cytuje dane wejściowe i przy zepsutym Unicode kończy się błędem 500."""
+    return JSONResponse({"detail": [{k: e[k] for k in ("loc", "msg", "type")} for e in exc.errors()]}, 422)
 
 
 @app.post(
@@ -39,10 +50,10 @@ async def create_message(payload: MessageIn) -> MessageOut:
     except MailDeliveryError as exc:
         log.error("SMTP error: %s", exc)
         raise HTTPException(502, "Nie udało się wysłać wiadomości e-mail.") from exc
-    except (ModelConnectionError, ModelHTTPError) as exc:
+    except MODEL_UNAVAILABLE as exc:
         log.error("LLM error: %r", exc)
         raise HTTPException(503, "Model językowy jest niedostępny. Spróbuj ponownie.") from exc
-    log.info("%s -> %s (%s)", ticket.reason, ticket.sent_to, routed_by)
+    log.info("Wysłano na %s (%s)", ticket.sent_to, routed_by)  # bez treści: może zawierać dane wrażliwe
     return MessageOut(
         department=ticket.sent_to,
         reply_to=ticket.sender,
@@ -56,10 +67,10 @@ async def process(ticket: Ticket) -> str:
     """Zwraca `agent` albo `fallback`, zależnie od tego, kto wysłał maila."""
     try:
         await route(ticket)
-    except AgentRunError as exc:
+    except (AgentRunError, TimeoutError) as exc:
         if ticket.sent_to:
             log.warning("Agent error after sending: %r", exc)  # mail już wyszedł, więc to nadal sukces
-        elif isinstance(exc, (ModelConnectionError, ModelHTTPError)):
+        elif isinstance(exc, MODEL_UNAVAILABLE):
             raise
         else:
             # Model odpowiada, ale nie użył poprawnie narzędzia. Zgłoszenie nie może zginąć.

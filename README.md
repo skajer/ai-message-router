@@ -34,7 +34,8 @@ Z kartą NVIDIA (wymaga NVIDIA Container Toolkit):
 docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d
 ```
 
-Model i porty można zmienić w pliku `.env`, wzór jest w `.env.example`.
+Model i porty można zmienić w pliku `.env`, wzór jest w `.env.example`. API i panel maili są widoczne tylko
+z komputera, na którym działają. Żeby otworzyć je z innego, ustaw `BIND_ADDRESS=0.0.0.0`.
 
 ## Szybki test
 
@@ -70,7 +71,7 @@ Mail z nagłówkiem `Reply-To: jan.nowak@example.com` jest w panelu Mailpit.
 | 200 | mail wysłany; `routed_by` mówi, czy zrobił to agent, czy kod awaryjny |
 | 422 | zły adres, pusta wiadomość albo ponad 4000 znaków |
 | 502 | serwer pocztowy nie przyjął wiadomości |
-| 503 | Ollama nie odpowiada, mail nie został wysłany |
+| 503 | Ollama nie działa albo nie odpowiedziała w 120 s, mail nie został wysłany |
 
 ## Założenia
 
@@ -98,9 +99,14 @@ Zadanie podaje adresy, ale nie opisuje działów. Przyjąłem taki podział (do 
   jako zwykła lista. W bezpośredniej próbie na 5 wiadomościach lista poprawiła wybór w 2 z nich.
   Na całych zestawach różnica mieści się w granicach szumu.
 - **Mailpit zamiast MailHoga.** Działa tak samo, a jest aktywnie rozwijany.
+- **Jeden limit czasu na całe zgłoszenie.** Klient modelu domyślnie ponawia zawieszone zapytania, więc nadawca
+  mógłby czekać wiele minut. Ponawianie jest wyłączone, a po 120 s API zwraca 503.
+- **Logi bez treści.** Pracownicy piszą o zdrowiu, pieniądzach i konfliktach, więc log zawiera tylko dział
+  i sposób skierowania.
 - **`ollama-init` i `ready`.** Pierwszy kontener pobiera model (po zerwaniu sieci ponawia do 5 razy)
-  i ładuje go do pamięci, drugi sprawia,
-  że `docker compose up -d` czeka na gotowe API. Oba kończą pracę z kodem 0.
+  i ładuje go do pamięci. Drugi sprawia, że `docker compose up -d` czeka na gotowe API. Oba kończą pracę z kodem 0.
+- **Przypięte wersje.** `requirements.in` to biblioteki, których używam, a `requirements.txt` to pełna lista
+  z wersjami, więc obraz zbudowany za miesiąc będzie miał te same biblioteki.
 
 ### Wybór modelu
 
@@ -118,8 +124,12 @@ Wersja końcowa, `python eval/run_eval.py dev` oraz `test`:
 
 | Zestaw | CPU (16 wątków) | GPU (RTX 3090) |
 |---|---|---|
-| `dev`, na nim dobierałem instrukcję i model | 24/25, mediana 4,4 s | 24/25, mediana 0,4 s |
-| `test` | 23/25, mediana 4,1 s | 23/25, mediana 0,4 s |
+| `dev`, na nim dobierałem instrukcję i model | 24/25, mediana 6,4 s | 24/25, mediana 0,4 s |
+| `test` | 23/25, mediana 6,0 s | 23/25, mediana 0,4 s |
+
+Czas na CPU zależy od obciążenia komputera: ta sama instrukcja i model dawały w różnych pomiarach medianę
+od 4 do 6 s. Najdłużej (ok. 35 s) trwa próba manipulacji, przy której agent trzy razy nie użył narzędzia
+i zadziałał fallback.
 
 Zestawy są małe i oznaczone według podziału działów opisanego wyżej. Zmianę na `Literal` wprowadziłem
 po analizie dwóch pomyłek z zestawu `test`, więc nie jest on w pełni niezależny.
@@ -129,17 +139,24 @@ po analizie dwóch pomyłek z zestawu `test`, więc nie jest on w pełni niezale
 - Model myli się na styku działów, na przykład „założenie konta dla nowego pracownika” trafia do HR zamiast do IT,
   a „w całym biurze nie ma internetu” do `other` zamiast do IT.
 - Wiadomość udająca polecenie systemowe może wpłynąć na wybór działu, ale tylko w obrębie listy.
-- Request czeka na odpowiedź modelu, a Ollama obsługuje je po kolei: 5 równoczesnych na CPU zajęło ok. 14 s.
-  W produkcji API zwracałoby 202, a zgłoszenia szłyby przez kolejkę (np. RabbitMQ).
-- Brak uwierzytelniania i limitu zapytań, bo to PoC do uruchomienia lokalnie.
+- Request czeka na odpowiedź modelu, a Ollama obsługuje je po kolei: 5 równoczesnych na CPU zajęło 14-17 s.
+
+Przed wdrożeniem produkcyjnym dodałbym:
+
+- kolejkę (np. RabbitMQ): API zwraca od razu 202, a zgłoszenia czekają na wolny model,
+- identyfikator zgłoszenia, żeby ponowiony request nie wysłał drugiego maila,
+- uwierzytelnianie i limit zapytań,
+- prawdziwy serwer SMTP z TLS i logowaniem.
 
 ## Testy
 
-Model i SMTP są w nich podstawione, więc trwają kilka sekund:
+Model i SMTP są w nich podstawione, więc trwają kilka sekund. Komenda działa w Bashu i PowerShellu:
 
 ```bash
-docker compose exec api python -m pytest -q -p no:cacheprovider
+docker run --rm $(docker build -q --target test ./api)
 ```
+
+To samo uruchamia GitHub Actions po każdym pushu (`.github/workflows/tests.yml`).
 
 ## Struktura
 
